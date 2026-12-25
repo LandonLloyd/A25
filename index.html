@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Weather display</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@200;400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font-family:Outfit,system-ui,sans-serif;color:#f5f7fa;background:linear-gradient(160deg,#101826,#000);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{height:100%;display:flex;flex-direction:column;justify-content:space-between;gap:12px;padding:4vmin 6vmin;transition:transform 2s}
+header,#now{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header{font-size:max(18px,4vmin);opacity:.8}
+#temp{font-weight:200;font-size:min(30vw,40vh);line-height:1}
+#cond{font-size:max(22px,6vmin);font-weight:600}
+#more{font-size:max(16px,4vmin);opacity:.75;line-height:1.6}
+#days{display:grid;grid-template-columns:repeat(5,1fr);gap:2vmin;text-align:center;font-size:max(14px,3.5vmin)}
+#days div{background:#ffffff14;border-radius:16px;padding:2vmin 2px}
+#days b{display:block;font-size:1.8em;font-weight:400}
+footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+input,button{font:inherit;font-size:14px;color:inherit;background:#ffffff14;border:0;border-radius:99px;padding:8px 14px}
+input{width:11em}
+a{color:inherit;margin-left:auto;opacity:.6}
+</style>
+</head>
+<body>
+<main>
+  <header><span id="city">Enter your city below</span><span id="clock"></span></header>
+  <section id="now">
+    <div id="temp">--°</div>
+    <div><div id="cond"></div><div id="more"></div></div>
+  </section>
+  <section id="days"></section>
+  <footer>
+    <form id="find"><input id="q" placeholder="City or ZIP code" aria-label="City or ZIP code"> <button>Set</button></form>
+    <button id="unit"></button><button id="full">Full screen</button>
+    <span id="msg" role="status"></span>
+    <a href="https://open-meteo.com/">Weather data by Open-Meteo</a>
+  </footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let s={f:true,place:null};
+try{Object.assign(s,JSON.parse(localStorage.getItem("weather")||"{}"))}catch(e){}
+const save=()=>{try{localStorage.setItem("weather",JSON.stringify(s))}catch(e){}};
+function look(c,day){
+  if(c===0)return day?["☀️","Clear","#2b6cb0"]:["🌙","Clear","#141a3a"];
+  if(c<3)return[day?"⛅":"☁️","Partly cloudy",day?"#3d6a94":"#1c2440"];
+  if(c===3)return["☁️","Overcast","#4a5568"];
+  if(c<50)return["🌫️","Fog","#5a6270"];
+  if(c<70||(c>=80&&c<83))return["🌧️",c<60?"Drizzle":"Rain","#23465f"];
+  if(c<90)return["❄️","Snow","#5b7288"];
+  return["⛈️","Thunderstorm","#3b2f5c"];
+}
+async function load(){
+  const p=s.place;$("unit").textContent=s.f?"Show °C":"Show °F";
+  if(!p)return;
+  try{
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=${s.f?"fahrenheit":"celsius"}&wind_speed_unit=${s.f?"mph":"kmh"}&timezone=auto&forecast_days=5`);
+    if(!r.ok)throw 0;
+    const {current:c,daily:d}=await r.json(),n=Math.round,[,name,color]=look(c.weather_code,c.is_day);
+    $("city").textContent=p.name;
+    $("temp").textContent=n(c.temperature_2m)+"°";
+    $("cond").textContent=name;
+    $("more").innerHTML=`Feels like ${n(c.apparent_temperature)}°<br>Humidity ${c.relative_humidity_2m}%<br>Wind ${n(c.wind_speed_10m)} ${s.f?"mph":"km/h"}`;
+    $("days").innerHTML=d.time.map((t,i)=>`<div>${i?new Date(t+"T12:00").toLocaleDateString(undefined,{weekday:"short"}):"Today"}<b>${look(d.weather_code[i],1)[0]}</b>${n(d.temperature_2m_max[i])}° / ${n(d.temperature_2m_min[i])}°<br>💧${d.precipitation_probability_max[i]??0}%</div>`).join("");
+    document.body.style.background=`linear-gradient(160deg,${color},#05070c)`;
+    $("msg").textContent="Updated "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+  }catch(e){$("msg").textContent="Couldn’t update the weather. Trying again soon."}
+}
+$("find").onsubmit=async e=>{
+  e.preventDefault();
+  const q=$("q").value.split(",")[0].trim();if(!q)return;
+  try{
+    const j=await(await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+encodeURIComponent(q))).json(),x=j.results&&j.results[0];
+    if(!x){$("msg").textContent="Place not found. Try a ZIP code.";return}
+    s.place={name:[x.name,x.admin1].filter(Boolean).join(", "),lat:x.latitude,lon:x.longitude};
+    save();$("q").value="";$("q").blur();load();
+  }catch(err){$("msg").textContent="Search failed. Check your connection."}
+};
+$("unit").onclick=()=>{s.f=!s.f;save();load()};
+const awake=()=>navigator.wakeLock?.request("screen").catch(()=>{});
+$("full").onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();awake()};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){awake();load()}});
+const tick=()=>$("clock").textContent=new Date().toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"});
+setInterval(tick,1000);setInterval(load,900000);
+setInterval(()=>{const r=()=>Math.round(Math.random()*10-5);document.querySelector("main").style.transform=`translate(${r()}px,${r()}px)`},60000);
+tick();load();awake();
+</script>
+</body>
+</html>
